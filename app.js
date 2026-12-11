@@ -4,7 +4,7 @@
 
 const CFG = window.TWCARD || {};
 const DEMO = !CFG.SUPABASE_URL || new URLSearchParams(location.search).has('demo');
-const HASH_TYPE = (location.hash.match(/type=(\w+)/) || [])[1];   // 邀請 / 重設密碼連結
+const HASH_TYPE = new URLSearchParams(location.hash.slice(1)).get('type');   // 邀請 / 重設密碼連結
 const ORDER = ['2330', '3711', '0050', '00981A'];
 let sb = null, USER = null;
 let CARDS = [], BARS = {}, SCORES = [], Q = {}, TX = [], STOPS = {}, CUR = 0, RANGE = 66;
