@@ -190,11 +190,22 @@ function kdata(id) {
   else if (c && c.mid.status === 'live' && !K.some(d => d[0] === c.date)) K.push([c.date, c.mid.o, c.mid.high, c.mid.low, c.mid.now]);
   return K;
 }
+// 手續費 0.1425% × 折扣(存在自己帳號),無條件捨去;零股每筆最低 1 元、整股最低 20 元。證交稅:股票 0.3%、ETF 0.1%
+const FEE = 0.001425;
+function disc() { const d = +(USER && USER.user_metadata && USER.user_metadata.fee_disc); return d > 0 && d <= 1 ? d : 1; }
+const fee = (amt, sh) => amt > 0 ? Math.max(sh % 1000 ? 1 : 20, Math.floor(amt * FEE * disc())) : 0;
 function pos(id) {
   const T = TX.filter(t => t.id === id).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.key - b.key);
-  let q = 0, c = 0, real = 0;
-  T.forEach(t => { if (t.side === 'buy') { q += t.shares; c += t.shares * t.price; } else { const a = q ? c / q : 0; real += (t.price - a) * t.shares; c -= a * t.shares; q -= t.shares; } });
-  return { T, q, avg: q ? c / q : 0, real };
+  const c0 = card(id), tax = c0 && c0.etf ? 0.001 : 0.003;
+  let q = 0, raw = 0, cost = 0, real = 0;
+  T.forEach(t => {
+    const amt = t.shares * t.price;
+    if (t.side === 'buy') { q += t.shares; raw += amt; cost += amt + fee(amt, t.shares); }
+    else { const k = q ? t.shares / q : 0, cc = cost * k; real += amt - fee(amt, t.shares) - Math.floor(amt * tax) - cc; cost -= cc; raw -= raw * k; q -= t.shares; }
+  });
+  // 帳面收入:現在賣掉扣掉手續費和證交稅後拿到的錢
+  const net = p => { const mv = p * q; return q ? mv - fee(mv, q) - Math.floor(mv * tax) : 0; };
+  return { T, q, avg: q ? raw / q : 0, cost, real, net, pl: p => net(p) - cost, be: q ? cost / (q * (1 - FEE * disc() - tax)) : 0 };
 }
 function pBreak(now, q, stop) {
   if (stop >= now) return '已跌破'; const pts = [[now, 100], [q[0], 50], [q[1], 25], [q[2], 10]];
@@ -232,15 +243,17 @@ function renderHoldList() {
   const box = $('holdList'); if (!box) return;
   const openDet = [...box.querySelectorAll('details')].map(d => d.open);
   const ids = CARDS.map(c => c.id).filter(id => TX.some(t => t.id === id));
-  let un = 0, re = 0; ids.forEach(id => { const P = pos(id); un += (cur(card(id)).now - P.avg) * P.q; re += P.real; });
+  let un = 0, re = 0; ids.forEach(id => { const P = pos(id); un += P.pl(cur(card(id)).now); re += P.real; });
   const secs = ids.map(id => {
-    const c = card(id), now = cur(c).now, P = pos(id), stop = STOPS[id], pl = (now - P.avg) * P.q, plp = P.avg ? (now / P.avg - 1) * 100 : 0, cc = pl >= 0 ? 'up' : 'dn';
-    const rows = [['持有', `${fmt(P.q)} 股`], ['平均成本 / 現價', `${P.q ? yl(P.avg) : '-'} / ${px(now)}`]];
+    const c = card(id), now = cur(c).now, P = pos(id), stop = STOPS[id], pl = P.pl(now), plp = P.cost ? pl / P.cost * 100 : 0, cc = pl >= 0 ? 'up' : 'dn';
+    const rows = [['持有', `${fmt(P.q)} 股`], ['成交均價 / 現價', `${P.q ? P.avg.toFixed(2) : '-'} / ${px(now)}`]];
+    if (P.q) rows.push(['投資成本(含手續費)', fmt(P.cost) + ' 元'], ['帳面收入(扣賣出費用)', fmt(P.net(now)) + ' 元']);
     if (P.real) rows.push(['已實現損益', `<span class="${P.real >= 0 ? 'up' : 'dn'}">${sg(fmt(P.real))}</span>`]);
     if (P.q) {
       const q = liveQ(c), [tl, th] = c.post.status === 'done' ? [now, now] : q ? q.adj.r80 : c.today || [now, now];
-      if (c.post.status !== 'done') rows.push(['今日收盤區間損益', `<span class="${(tl - P.avg) >= 0 ? 'up' : 'dn'}">${sg(fmt((tl - P.avg) * P.q))}</span> ~ <span class="${(th - P.avg) >= 0 ? 'up' : 'dn'}">${sg(fmt((th - P.avg) * P.q))}</span>`]);
-      rows.push(P.avg > now ? ['回本需漲', `+${(P.avg / now * 100 - 100).toFixed(1)}%`] : ['高於成本', `${(now / P.avg * 100 - 100).toFixed(1)}%`]);
+      const cl = v => `<span class="${v >= 0 ? 'up' : 'dn'}">${sg(fmt(v))}</span>`;
+      if (c.post.status !== 'done') rows.push(['今日收盤區間損益', `${cl(P.pl(tl))} ~ ${cl(P.pl(th))}`]);
+      rows.push(['損益兩平價', P.be.toFixed(2)], P.be > now ? ['回本需漲', `+${(P.be / now * 100 - 100).toFixed(1)}%`] : ['高於兩平價', `${(now / P.be * 100 - 100).toFixed(1)}%`]);
       // 未來區間是以計算當時的價格為基準,換算到目前價格
       const k = c.q.base ? now / c.q.base : 1, sc = a => a.map(v => v * k), r = v => c.etf ? +(v).toFixed(2) : Math.round(v);
       if (stop) rows.push(['停損', `${px(stop)}(${(stop / now * 100 - 100).toFixed(1)}%)`], ['5 日跌破停損', pBreak(now, sc(c.q.d5), stop)], ['20 日跌破停損', pBreak(now, sc(c.q.d20), stop)]);
@@ -251,7 +264,7 @@ function renderHoldList() {
       ${P.q ? `<div class="big ${cc}">${sg(fmt(pl))} 元</div><div class="${cc}" style="font-size:14px;font-weight:600">${sg(plp.toFixed(2))}%</div>` : '<div class="sub" style="margin-top:6px">已全部賣出</div>'}
       <div style="display:flex;gap:6px;margin:14px 0 6px">${[[22, '1 月'], [66, '3 月'], [130, '6 月']].map(r => `<button class="pillbtn ${RANGE === r[0] ? 'on' : ''}" data-r="${r[0]}">${r[1]}</button>`).join('')}</div>
       ${kchart(id, P, stop)}
-      <p class="meta" style="margin-top:6px"><span style="color:#ffb547">▲ 買進</span> · <span style="color:#5ac8fa">▼ 賣出</span> · 圓點為成交價 · 白線平均成本${stop ? ' · <span style="color:#ffcc66">黃線停損</span>' : ''}</p>
+      <p class="meta" style="margin-top:6px"><span style="color:#ffb547">▲ 買進</span> · <span style="color:#5ac8fa">▼ 賣出</span> · 圓點為成交價 · 白線成交均價${stop ? ' · <span style="color:#ffcc66">黃線停損</span>' : ''}</p>
       <div style="margin-top:8px">${tb(rows)}</div>
       ${det('交易紀錄(' + P.T.length + ')', txl)}</section>`;
   }).join('');
@@ -318,6 +331,8 @@ function renderSet() {
     sec(IC.user, '帳號', '', DEMO ? '<p class="wait">示範模式(還沒連上資料庫)</p>' : `<div class="row"><span>登入帳號</span><span class="sub">${esc(USER.email || '')}</span></div>
       <form id="pwf" class="fm" style="grid-template-columns:1fr auto;margin-top:10px"><input name="pw" type="password" autocomplete="new-password" minlength="10" required placeholder="新密碼(至少 10 字)"><button class="btn" style="width:auto;padding:0 18px">更改</button></form>
       <button class="btn ghost" id="logout" style="margin-top:12px">登出</button>`) +
+    sec(IC.bag, '手續費', '', `<form id="feef" class="fm" style="grid-template-columns:1fr auto"><input name="d" type="number" inputmode="decimal" step="0.01" min="0.1" max="10" required placeholder="例如 3.5" value="${disc() < 1 ? +(disc() * 10).toFixed(2) : ''}"><button class="btn" style="width:auto;padding:0 18px">儲存</button></form>
+      <p class="meta">輸入券商手續費折數(3.5 折就填 3.5)。${disc() < 1 ? '目前:' + +(disc() * 10).toFixed(2) + ' 折' : '還沒設定,先用原價 0.1425% 計算'}。零股每筆最低 1 元、整股最低 20 元,賣出另扣證交稅(股票 0.3%、ETF 0.1%)。</p>`) +
     sec(IC.bag, '備份', '', `<p class="say" style="margin:0 0 10px;font-size:13px;color:var(--sub)">免費方案沒有自動備份,建議偶爾匯出一次。</p>
       <div class="grid"><button class="btn" id="expCsv">匯出持股(Excel)</button><button class="btn ghost" id="expJson">匯出完整備份</button></div>`) +
     sec(IC.gear, '追蹤股票', '', `${CARDS.map(c => `<span class="chip">${c.id} ${c.nm}</span>`).join('')}<p class="meta">新增股票需要先跑過歷史驗證,才會顯示預測</p>`) +
@@ -331,6 +346,13 @@ function renderSet() {
   $('clr').onclick = async () => {
     if (!confirm('會刪除你帳號裡所有買賣紀錄和停損價,刪除後無法復原。建議先按「匯出完整備份」。確定刪除?')) return;
     try { await API.clearAll(); await reloadMine(); alert('已清除'); } catch (e) { alert('清除失敗:' + e.message); }
+  };
+  $('feef').onsubmit = async e => {
+    e.preventDefault(); const v = +e.target.d.value; if (!(v > 0 && v <= 10)) return alert('請輸入 0.1 到 10 之間的折數');
+    const d = +(v / 10).toFixed(4);
+    if (DEMO) USER.user_metadata = { ...(USER.user_metadata || {}), fee_disc: d };
+    else { const { data, error } = await sb.auth.updateUser({ data: { fee_disc: d } }); if (error) return alert('儲存失敗:' + error.message); USER = data.user; }
+    renderSet(); renderHoldList();
   };
   if (!DEMO) {
     $('logout').onclick = () => sb.auth.signOut();
