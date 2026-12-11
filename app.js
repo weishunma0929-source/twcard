@@ -98,10 +98,11 @@ const API = {
 const card = id => CARDS.find(c => c.id === id);
 const level = (c, k) => { const l = (c.mid.levels || []).find(x => x[0] === k); return l ? +l[1] : NaN; };
 const liveQ = c => { const q = Q[c.id]; return q && q.date === c.date && c.mid.openSet && c.post.status !== 'done' ? q : null; };
+// 最上面的價格:有即時報價就一律用即時價(盤前、盤中、收盤後都是)
 function cur(c) {
-  const q = liveQ(c), m = c.mid;
+  const q = Q[c.id], m = c.mid;
+  if (q && q.price > 0) return { now: q.price, chg: q.chg, t: (q.time || '').slice(0, 5) + ' 即時', live: true };
   if (c.post.status === 'done') return { now: c.post.close, chg: c.post.ret, t: '收盤' };
-  if (q) return { now: q.price, chg: q.chg, t: q.time.slice(0, 5) };
   if (m.status === 'live') return { now: m.now, chg: m.nowP, t: m.t };
   return { now: c.pc, chg: 0, t: '尚未開盤' };
 }
@@ -133,7 +134,7 @@ function renderCard() {
       <div class="track"><i style="width:${xp}%;background:rgba(61,220,132,.45)"></i><i style="flex:1;background:rgba(255,107,107,.45)"></i></div>
       <span class="mk" style="left:${xp}%;background:#fff;width:2px"></span>
       <span class="mk" style="left:${xc}%;background:rgba(255,255,255,.55)"></span><span class="tag sub" style="left:${xc}%">預測 ${px(c.pClose)}</span>
-      ${M.status !== 'wait' || P.status === 'done' ? `<span class="mk" style="left:${xn}%;background:var(--${cls(k.chg)})"></span><span class="tag b ${cls(k.chg)}" style="left:${xn}%">目前 ${px(k.now)}</span>` : ''}
+      ${M.status !== 'wait' || P.status === 'done' || k.live ? `<span class="mk" style="left:${xn}%;background:var(--${cls(k.chg)})"></span><span class="tag b ${cls(k.chg)}" style="left:${xn}%">目前 ${px(k.now)}</span>` : ''}
     </div>
     <div class="rl"><span class="dn">極端低 ${c.loT}</span><span class="sub">白線=昨收</span><span class="up">極端高 ${c.hiT}</span></div>
   </section>
@@ -152,7 +153,7 @@ function renderCard() {
     const dist = [['平盤', c.pc], ['近 20 日低點', level(c, '近 20 日低點')], ['跌停', dn]].map(([n, v]) => [`距${n} ${px(v)}`, pf(pct(v, k.now))]);
     const L = q ? [...M.lad, ['現在', q.adj.p50, q.adj.r80[0], q.adj.r80[1]]] : M.lad;
     const done = P.status === 'done';
-    html += sec(IC.live, '盤中', done ? '已收盤' : (q ? '● ' : '') + k.t + ' 更新', `<div class="grid">${cell('開盤', M.open[0], M.open[1])}${cell('高 / 低', `${px(hi)} / ${px(lo)}`)}${done ? cell('收盤', px(P.close), pf(P.ret)) : cell('預估收盤', close[0], close[1])}${cell(done ? '最後收盤範圍' : '收盤範圍', rg(c, r80))}</div>
+    html += sec(IC.live, '盤中', done ? '已收盤' : (q ? '● ' : '') + k.t.replace(' 即時', '') + ' 更新', `<div class="grid">${cell('開盤', M.open[0], M.open[1])}${cell('高 / 低', `${px(hi)} / ${px(lo)}`)}${done ? cell('收盤', px(P.close), pf(P.ret)) : cell('預估收盤', close[0], close[1])}${cell(done ? '最後收盤範圍' : '收盤範圍', rg(c, r80))}</div>
       <p class="say">開盤比盤前預估${M.openErr < 0 ? '低' : '高'} ${Math.abs(M.openErr).toFixed(1)}%${done ? '' : ',' + where}。</p><p class="say" style="margin-top:4px">回到平盤 <b>${M.flat}</b> · 收盤${M.dn ? '翻紅' : '翻黑'} <b>${M.flip}</b></p>
       <p class="meta">${DEMO ? '示範模式:沒有即時報價' : '開著網頁時約每 15 秒更新'} · 掛單價位開盤後固定</p>
       ${det('範圍變化', ladder(c, L))}${det('範圍明細', tb(adj))}${det('掛單', tb(lim, 1) + '<p class="meta">價位依實際開盤價計算,開盤後不再變動</p>')}${det('價位距離', tb(dist))}`, !!q);
@@ -346,7 +347,7 @@ async function reloadShared() {
   } catch (e) { console.error(e); }
 }
 async function reloadMine() { [TX, STOPS] = await Promise.all([API.trades(), API.stops()]); renderHoldList(); }
-const marketOpen = () => { const t = twNow(), d = t.getUTCDay(), m = t.getUTCHours() * 60 + t.getUTCMinutes(); return d > 0 && d < 6 && m >= 540 && m <= 815; };
+const marketOpen = () => { const t = twNow(), d = t.getUTCDay(), m = t.getUTCHours() * 60 + t.getUTCMinutes(); return d > 0 && d < 6 && m >= 510 && m <= 815; };
 async function pullQuote(force) {
   if (DEMO || document.hidden || (!force && !marketOpen())) return;
   try { const d = await API.quote(); if (d && d.quotes) { Q = d.quotes; renderCard(); renderHoldList(); } } catch (e) { console.warn('即時報價失敗', e); }
@@ -377,7 +378,7 @@ function showLogin(msg) {
   $('login').innerHTML = `<div class="login glass"><h2>盤勢卡片</h2><p class="sub" style="margin:0 0 16px">請登入</p>
     <form id="lf" class="fm"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>密碼<input name="pw" type="password" autocomplete="current-password" required></label><button class="btn">登入</button></form>
-    <button class="linkbtn" id="forgot">忘記密碼</button><p class="msg ${msg ? 'ok' : ''}" id="lmsg">${msg || ''}</p></div>`;
+    <button class="linkbtn" id="forgot">忘記密碼 / 設定密碼</button><p class="msg ${msg ? 'ok' : ''}" id="lmsg">${msg || ''}</p></div>`;
   const say = (t, ok) => { $('lmsg').textContent = t; $('lmsg').className = 'msg ' + (ok ? 'ok' : 'err'); };
   $('lf').onsubmit = async e => {
     e.preventDefault(); const btn = e.target.querySelector('button'); btn.disabled = true; say('');
@@ -387,9 +388,13 @@ function showLogin(msg) {
     USER = data.user; showMain();
   };
   $('forgot').onclick = async () => {
-    const email = $('lf').email.value.trim(); if (!email) return say('先在上面輸入 Email');
+    const f = $('lf').email, email = f.value.trim();
+    if (!email) { f.focus(); return say('請先在上面的 Email 欄位輸入你的 Email,再按一次「忘記密碼 / 設定密碼」'); }
+    $('forgot').disabled = true; say('寄送中…', true);
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    say(error ? '寄送失敗,稍後再試' : '如果這個 Email 有帳號,會收到重設密碼的信', !error);
+    $('forgot').disabled = false;
+    if (error) return say(/rate|limit|seconds/i.test(error.message) ? '寄信次數太多,請過一小時再試' : '寄送失敗:' + error.message);
+    say('已寄出。請到信箱(也看垃圾郵件)點信裡的連結,就會出現設定密碼畫面', true);
   };
 }
 function showSetPw() {
