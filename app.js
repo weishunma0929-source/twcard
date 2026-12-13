@@ -139,7 +139,7 @@ function renderCard() {
     <div class="rl"><span class="dn">極端低 ${c.loT}</span><span class="sub">白線=昨收</span><span class="up">極端高 ${c.hiT}</span></div>
   </section>
   ${sec(IC.sun, '盤前', '08:30', `<div class="grid">${cell('預估開盤', R.open[0], R.open[1])}${cell('預估收盤', R.close[0], R.close[1])}${cell('收盤範圍', R.r80)}${cell('極端範圍', R.r90)}</div>
-    <p class="say">${R.say}</p><p class="meta">前一晚 ${R.us}</p><p class="meta">收盤範圍約八成機率、極端範圍約九成機率</p>
+    <p class="say">${R.say}</p><p class="meta">前一晚 ${R.us.split(' · ').map(t => `<span style="white-space:nowrap">${t}</span>`).join(' · ')}</p><p class="meta">收盤範圍約八成機率、極端範圍約九成機率</p>
     ${det('漲跌機率', bars(R.bk))}${det('跳脫原因', ul(R.why))}${det('新聞', newsHTML(R.news))}${det('外資動向', R.fx)}${det('關鍵價位', tb(R.lv))}`)}`;
 
   if (M.status === 'wait') html += sec(IC.live, '盤中', '09:00 開盤', '<p class="wait">開盤後顯示實際開盤價、調整後的收盤範圍與掛單價位。</p>');
@@ -338,7 +338,7 @@ function renderSet() {
     sec(IC.gear, '追蹤股票', '', `${CARDS.map(c => `<span class="chip">${c.id} ${c.nm}</span>`).join('')}<p class="meta">新增股票需要先跑過歷史驗證,才會顯示預測</p>`) +
     sec(IC.live, '更新時間', '', [['盤前分析', '08:30'], ['開盤後重估', '09:05'], ['盤中', '開著網頁約每 15 秒'], ['收盤結果', '13:35'], ['法人買賣超', '16:30']].map(r => `<div class="row"><span>${r[0]}</span><span class="sub">${r[1]}</span></div>`).join('')) +
     sec(IC.sun, '顯示', '', `<div class="row"><span>漲跌顏色</span><span class="sub">紅漲綠跌</span></div><div class="row"><span>背景</span><span class="sub">純黑</span></div><div class="row"><span>持股單位</span><span class="sub">股</span></div>`) +
-    sec(IC.chart, '資料來源', '', `<p class="say" style="margin:0;font-size:13px;color:var(--sub)">證交所(盤中即時報價)、FinMind(股價、法人、營收)、Yahoo Finance(ADR、費半)、新聞標題(Google 新聞、中央社)</p>`) +
+    sec(IC.chart, '資料來源', '', `<p class="say" style="margin:0;font-size:13px;color:var(--sub)">證交所(盤中即時報價)、FinMind(股價、法人、營收)、Yahoo Finance(ADR、費半)、期交所(台指期夜盤)、新聞標題(Google 新聞、中央社)</p>`) +
     `<button class="btn danger" id="clr" style="margin-bottom:14px">清除所有持股資料</button>`;
   const rows = () => TX.slice().sort((a, b) => a.date < b.date ? -1 : 1);
   $('expCsv').onclick = () => download(`持股紀錄_${TODAY()}.csv`, '﻿日期,股票,買賣,股數,成交價\n' + rows().map(t => [t.date, t.id, t.side === 'buy' ? '買進' : '賣出', t.shares, t.price].join(',')).join('\n') + '\n\n停損\n' + Object.entries(STOPS).map(([k, v]) => `${k},${v}`).join('\n'), 'text/csv');
