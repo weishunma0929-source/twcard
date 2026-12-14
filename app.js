@@ -372,7 +372,13 @@ async function reloadMine() { [TX, STOPS] = await Promise.all([API.trades(), API
 const marketOpen = () => { const t = twNow(), d = t.getUTCDay(), m = t.getUTCHours() * 60 + t.getUTCMinutes(); return d > 0 && d < 6 && m >= 510 && m <= 815; };
 async function pullQuote(force) {
   if (DEMO || document.hidden || (!force && !marketOpen())) return;
-  try { const d = await API.quote(); if (d && d.quotes) { Q = d.quotes; renderCard(); renderHoldList(); } } catch (e) { console.warn('即時報價失敗', e); }
+  try {
+    const d = await API.quote(); if (!(d && d.quotes)) return;
+    Q = d.quotes;
+    // 已開盤但盤中格還是「等待開盤」:伺服器剛補開,重新讀卡片
+    if (CARDS.some(c => c.mid.status === 'wait' && Q[c.id] && Q[c.id].open > 0 && Q[c.id].date === c.date)) await reloadShared();
+    else { renderCard(); renderHoldList(); }
+  } catch (e) { console.warn('即時報價失敗', e); }
 }
 
 async function showMain() {
